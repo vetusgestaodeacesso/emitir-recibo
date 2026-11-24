@@ -1,6 +1,5 @@
 // ==================================================
-// EMITIR RECIBO — COMPLETO E LIMPO ✅
-// Sem upload de arquivo — apenas referência de texto
+// EMITIR RECIBO — geração local de PDF e compartilhamento assistido
 // ==================================================
 
 document.addEventListener("DOMContentLoaded", function () {
@@ -357,6 +356,7 @@ Vétus Gestão de Acesso — @vetusacessodigital`;
     const pagamento = escaparHTML(dados.pagamento);
     const dataRecebimento = escaparHTML(dados.dataRecebimento);
     const dataHoje = escaparHTML(dados.dataHoje);
+    const logoUrl = new URL("image/logo-vetus.webp", document.baseURI).href;
     const comprovante = dados.comprovanteRef
       ? `<div class="campo"><span>Referência do comprovante</span><strong>${escaparHTML(dados.comprovanteRef)}</strong></div>`
       : "";
@@ -376,7 +376,7 @@ body { margin: 0; background: #f2f4f8; color: #1f2937; font-family: Arial, Helve
 .recibo { max-width: 780px; min-height: 900px; margin: 28px auto; padding: 46px 52px; background: #fff; border: 1px solid #e3e7ed; box-shadow: 0 10px 34px rgba(10, 35, 87, .12); }
 .cabecalho { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding-bottom: 22px; }
 .marca { display: flex; align-items: center; gap: 14px; color: #0A2357; }
-.marca svg { width: 54px; height: 62px; flex: 0 0 auto; }
+.marca img { width: 96px; height: 96px; flex: 0 0 auto; object-fit: contain; }
 .marca-nome { font-family: Georgia, 'Times New Roman', serif; font-size: 25px; font-weight: 700; letter-spacing: 2px; }
 .marca-nome span { display: block; margin-top: 3px; font-family: Arial, sans-serif; font-size: 10px; font-weight: 600; letter-spacing: 1.6px; }
 .identificacao { text-align: right; }
@@ -418,11 +418,7 @@ body { margin: 0; background: #f2f4f8; color: #1f2937; font-family: Arial, Helve
 <main class="recibo">
   <header class="cabecalho">
     <div class="marca">
-      <svg viewBox="0 0 60 70" role="img" aria-label="Símbolo Vétus">
-        <path d="M30 3 55 14v20c0 15-10 25-25 33C15 59 5 49 5 34V14L30 3Z" fill="#0A2357" stroke="#D4AF37" stroke-width="2.5"/>
-        <path d="m17 21 13 27 14-27" fill="none" stroke="#D4AF37" stroke-width="5" stroke-linecap="square" stroke-linejoin="miter"/>
-      </svg>
-      <div class="marca-nome">VÉTUS<span>GESTÃO DE ACESSO</span></div>
+      <img src="${logoUrl}" alt="Vétus Gestão de Acesso">
     </div>
     <div class="identificacao">
       <h1>RECIBO DE PAGAMENTO</h1>
@@ -469,104 +465,551 @@ body { margin: 0; background: #f2f4f8; color: #1f2937; font-family: Arial, Helve
   }
 
   // ==================================================
+  // PDF E COMPARTILHAMENTO
+  // ==================================================
+
+  function quebrarTextoPDF(texto, fonte, tamanho, larguraMaxima) {
+    const linhas = [];
+    String(texto ?? "").split(/\r?\n/).forEach((paragrafo) => {
+      const palavras = paragrafo.trim().split(/\s+/).filter(Boolean);
+      if (!palavras.length) {
+        linhas.push("");
+        return;
+      }
+
+      let linha = "";
+      palavras.forEach((palavra) => {
+        const candidata = linha ? `${linha} ${palavra}` : palavra;
+        if (fonte.widthOfTextAtSize(candidata, tamanho) <= larguraMaxima) {
+          linha = candidata;
+          return;
+        }
+
+        if (linha) linhas.push(linha);
+        linha = "";
+        for (const caractere of palavra) {
+          const pedaco = linha + caractere;
+          if (fonte.widthOfTextAtSize(pedaco, tamanho) > larguraMaxima && linha) {
+            linhas.push(linha);
+            linha = caractere;
+          } else {
+            linha = pedaco;
+          }
+        }
+      });
+      if (linha) linhas.push(linha);
+    });
+    return linhas.length ? linhas : [""];
+  }
+
+  async function carregarLogoParaPDF(pdfDoc) {
+    const imagem = new Image();
+    imagem.src = new URL("image/logo-vetus.webp", document.baseURI).href;
+    await imagem.decode();
+
+    // PDF-Lib não incorpora WebP diretamente; converte a logo local para JPEG.
+    const canvas = document.createElement("canvas");
+    const escala = Math.min(1, 700 / Math.max(imagem.naturalWidth, imagem.naturalHeight));
+    canvas.width = Math.round(imagem.naturalWidth * escala);
+    canvas.height = Math.round(imagem.naturalHeight * escala);
+    const contexto = canvas.getContext("2d");
+    if (!contexto) throw new Error("Não foi possível preparar a logo para o PDF.");
+    contexto.fillStyle = "#ffffff";
+    contexto.fillRect(0, 0, canvas.width, canvas.height);
+    contexto.drawImage(imagem, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (resultado) => resultado ? resolve(resultado) : reject(new Error("Falha ao converter a logo.")),
+        "image/jpeg",
+        0.9,
+      );
+    });
+    return pdfDoc.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+  }
+
+  async function gerarPDFRecibo(dados) {
+    if (!window.PDFLib?.PDFDocument) {
+      throw new Error("A biblioteca de PDF não carregou. Recarregue a página e tente novamente.");
+    }
+
+    const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.setTitle(`Recibo Vétus ${dados.numero}`);
+    pdfDoc.setAuthor("Vétus Gestão de Acesso");
+    pdfDoc.setSubject("Recibo de pagamento");
+
+    const fonte = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const fonteNegrito = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    const largura = 595.28;
+    const altura = 841.89;
+    const margem = 48;
+    const azul = rgb(10 / 255, 35 / 255, 87 / 255);
+    const dourado = rgb(212 / 255, 175 / 255, 55 / 255);
+    const tinta = rgb(31 / 255, 41 / 255, 55 / 255);
+    const suave = rgb(103 / 255, 112 / 255, 128 / 255);
+    const fundoValor = rgb(251 / 255, 250 / 255, 246 / 255);
+    const larguraConteudo = largura - margem * 2;
+    let pagina = pdfDoc.addPage([largura, altura]);
+    let y = altura - 178;
+
+    let logo;
+    try {
+      logo = await carregarLogoParaPDF(pdfDoc);
+    } catch (erro) {
+      console.warn("A logo não foi incluída no PDF:", erro);
+    }
+
+    if (logo) {
+      pagina.drawImage(logo, {
+        x: margem,
+        y: altura - 150,
+        width: 96,
+        height: 96,
+      });
+    }
+    const inicioMarca = logo ? margem + 112 : margem;
+    pagina.drawText("VÉTUS GESTÃO DE ACESSO", {
+      x: inicioMarca,
+      y: altura - 72,
+      size: 14,
+      font: fonteNegrito,
+      color: azul,
+    });
+    pagina.drawText("RECIBO DE PAGAMENTO", {
+      x: inicioMarca,
+      y: altura - 100,
+      size: 18,
+      font: fonteNegrito,
+      color: azul,
+    });
+    pagina.drawText(`Nº ${dados.numero}`, {
+      x: inicioMarca,
+      y: altura - 120,
+      size: 10,
+      font: fonte,
+      color: suave,
+    });
+    pagina.drawText(`Emitido em ${dados.dataHoje}`, {
+      x: inicioMarca,
+      y: altura - 136,
+      size: 9,
+      font: fonte,
+      color: suave,
+    });
+    pagina.drawRectangle({
+      x: margem,
+      y: altura - 161,
+      width: larguraConteudo,
+      height: 3,
+      color: dourado,
+    });
+
+    function adicionarPaginaContinua() {
+      pagina = pdfDoc.addPage([largura, altura]);
+      y = altura - 58;
+      pagina.drawText(`RECIBO Nº ${dados.numero} — CONTINUAÇÃO`, {
+        x: margem,
+        y,
+        size: 11,
+        font: fonteNegrito,
+        color: azul,
+      });
+      y -= 22;
+      pagina.drawRectangle({
+        x: margem,
+        y,
+        width: larguraConteudo,
+        height: 2,
+        color: dourado,
+      });
+      y -= 20;
+    }
+
+    function garantirEspaco(necessario) {
+      if (y - necessario < 64) adicionarPaginaContinua();
+    }
+
+    function desenharParagrafo(texto, x, topo, maxWidth, tamanho, cor = tinta, face = fonte) {
+      const entrelinha = tamanho + 5;
+      const linhas = quebrarTextoPDF(texto, face, tamanho, maxWidth);
+      linhas.forEach((linha, indice) => {
+        pagina.drawText(linha, {
+          x,
+          y: topo - indice * entrelinha,
+          size: tamanho,
+          font: face,
+          color: cor,
+        });
+      });
+      return linhas.length * entrelinha;
+    }
+
+    const declaracao = `Recebi de ${dados.nome}, inscrito(a) no CPF ${dados.cpf}, o valor de ${dados.valorFormatado}, referente a ${dados.pacote}.`;
+    const alturaDeclaracao = desenharParagrafo(
+      declaracao,
+      margem,
+      y,
+      larguraConteudo,
+      11,
+    );
+    y -= alturaDeclaracao + 22;
+
+    garantirEspaco(68);
+    pagina.drawRectangle({
+      x: margem,
+      y: y - 54,
+      width: larguraConteudo,
+      height: 54,
+      color: fundoValor,
+      borderColor: rgb(230 / 255, 223 / 255, 197 / 255),
+      borderWidth: 0.8,
+    });
+    pagina.drawRectangle({
+      x: margem,
+      y: y - 54,
+      width: 4,
+      height: 54,
+      color: dourado,
+    });
+    pagina.drawText("VALOR RECEBIDO", {
+      x: margem + 16,
+      y: y - 20,
+      size: 8,
+      font: fonteNegrito,
+      color: suave,
+    });
+    pagina.drawText(dados.valorFormatado, {
+      x: margem + 16,
+      y: y - 42,
+      size: 18,
+      font: fonteNegrito,
+      color: azul,
+    });
+    y -= 78;
+
+    pagina.drawText("DETALHES DO PAGAMENTO", {
+      x: margem,
+      y,
+      size: 10,
+      font: fonteNegrito,
+      color: azul,
+    });
+    y -= 15;
+    pagina.drawLine({
+      start: { x: margem, y },
+      end: { x: largura - margem, y },
+      thickness: 0.7,
+      color: rgb(229 / 255, 231 / 255, 235 / 255),
+    });
+    y -= 15;
+
+    const campos = [
+      ["Cliente", dados.nome],
+      ["CPF", dados.cpf],
+      ["Serviço / pacote", dados.pacote],
+      ["Forma de pagamento", dados.pagamento],
+      ["Data do recebimento", dados.dataRecebimento],
+    ];
+    if (dados.comprovanteRef) campos.push(["Referência do comprovante", dados.comprovanteRef]);
+
+    const espacamentoColuna = 24;
+    const larguraColuna = (larguraConteudo - espacamentoColuna) / 2;
+    for (let indice = 0; indice < campos.length; indice += 2) {
+      const esquerda = campos[indice];
+      const direita = campos[indice + 1];
+      const linhasEsquerda = quebrarTextoPDF(esquerda[1], fonteNegrito, 10, larguraColuna);
+      const linhasDireita = direita
+        ? quebrarTextoPDF(direita[1], fonteNegrito, 10, larguraColuna)
+        : [];
+      const linhasAltura = Math.max(linhasEsquerda.length, linhasDireita.length, 1);
+      const alturaLinha = 18 + linhasAltura * 13;
+      garantirEspaco(alturaLinha + 8);
+
+      [[esquerda, margem, linhasEsquerda], [direita, margem + larguraColuna + espacamentoColuna, linhasDireita]]
+        .forEach(([campo, x, linhas]) => {
+          if (!campo) return;
+          pagina.drawText(campo[0].toUpperCase(), {
+            x,
+            y,
+            size: 7,
+            font: fonteNegrito,
+            color: suave,
+          });
+          linhas.forEach((linha, linhaIndice) => {
+            pagina.drawText(linha, {
+              x,
+              y: y - 15 - linhaIndice * 13,
+              size: 10,
+              font: fonteNegrito,
+              color: tinta,
+            });
+          });
+        });
+      y -= alturaLinha;
+      pagina.drawLine({
+        start: { x: margem, y: y + 5 },
+        end: { x: largura - margem, y: y + 5 },
+        thickness: 0.5,
+        color: rgb(229 / 255, 231 / 255, 235 / 255),
+      });
+      y -= 12;
+    }
+
+    if (dados.obs) {
+      garantirEspaco(70);
+      pagina.drawText("OBSERVAÇÕES", {
+        x: margem,
+        y,
+        size: 7,
+        font: fonteNegrito,
+        color: suave,
+      });
+      y -= 16;
+      const alturaObservacoes = desenharParagrafo(
+        dados.obs,
+        margem,
+        y,
+        larguraConteudo,
+        10,
+      );
+      y -= alturaObservacoes + 18;
+    }
+
+    garantirEspaco(76);
+    y -= 12;
+    pagina.drawLine({
+      start: { x: margem, y },
+      end: { x: margem + 250, y },
+      thickness: 0.8,
+      color: suave,
+    });
+    y -= 16;
+    pagina.drawText("Wender Messias José da Silva", {
+      x: margem,
+      y,
+      size: 9,
+      font: fonteNegrito,
+      color: azul,
+    });
+    pagina.drawText("Vétus Gestão de Acesso", {
+      x: margem,
+      y: y - 13,
+      size: 8,
+      font: fonte,
+      color: suave,
+    });
+
+    pdfDoc.getPages().forEach((paginaAtual) => {
+      paginaAtual.drawLine({
+        start: { x: margem, y: 45 },
+        end: { x: largura - margem, y: 45 },
+        thickness: 0.6,
+        color: rgb(229 / 255, 231 / 255, 235 / 255),
+      });
+      paginaAtual.drawText("Recibo emitido após confirmação do recebimento do pagamento.", {
+        x: margem,
+        y: 31,
+        size: 7,
+        font: fonte,
+        color: suave,
+      });
+    });
+
+    return new Uint8Array(await pdfDoc.save());
+  }
+
+  function nomeArquivoPDF(numero) {
+    const parteSegura = String(numero).replace(/[^a-z\d_-]+/gi, "-").replace(/^-+|-+$/g, "");
+    return `Recibo-Vetus-${parteSegura || "Pagamento"}.pdf`;
+  }
+
+  function baixarPDF(bytes, nomeArquivo) {
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = nomeArquivo;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  function suportaCompartilhamentoDeArquivo() {
+    if (
+      typeof File !== "function" ||
+      typeof navigator.share !== "function" ||
+      typeof navigator.canShare !== "function"
+    ) return false;
+
+    try {
+      const arquivoExemplo = new File([""], "recibo.pdf", { type: "application/pdf" });
+      return navigator.canShare({ files: [arquivoExemplo] });
+    } catch {
+      return false;
+    }
+  }
+
+  function mostrarAvisoCompartilhamento(mensagem, tipo = "sucesso") {
+    const aviso = document.getElementById("aviso-compartilhamento");
+    if (!aviso) return;
+    aviso.textContent = mensagem;
+    aviso.dataset.kind = tipo;
+    aviso.hidden = false;
+  }
+
+  async function compartilharPDF(dados, criarDestinoFallback, mensagem, botao) {
+    const textoOriginal = botao?.textContent || "";
+    if (botao) {
+      botao.disabled = true;
+      botao.textContent = "Preparando PDF...";
+    }
+    const compartilhamentoNativoDisponivel = suportaCompartilhamentoDeArquivo();
+    const janelaFallback = compartilhamentoNativoDisponivel
+      ? null
+      : window.open("about:blank", "_blank");
+    try {
+      const bytes = await gerarPDFRecibo(dados);
+      const nomeArquivo = nomeArquivoPDF(dados.numero);
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      const arquivo = typeof File === "function"
+        ? new File([blob], nomeArquivo, { type: "application/pdf" })
+        : null;
+
+      if (arquivo && compartilhamentoNativoDisponivel) {
+        try {
+          await navigator.share({
+            files: [arquivo],
+            title: `Recibo ${dados.numero} — Vétus Gestão de Acesso`,
+            text: mensagem,
+          });
+          mostrarAvisoCompartilhamento(
+            "PDF anexado ao menu de compartilhamento. Escolha o aplicativo e o destinatário; o navegador não preenche o contato automaticamente.",
+          );
+          return;
+        } catch (erroCompartilhamento) {
+          if (erroCompartilhamento?.name === "AbortError") {
+            mostrarAvisoCompartilhamento("Compartilhamento cancelado.");
+            return;
+          }
+          // Se o menu nativo falhar, oferece o fluxo compatível com todos os navegadores.
+        }
+      }
+
+      baixarPDF(bytes, nomeArquivo);
+      const destino = criarDestinoFallback(nomeArquivo);
+      if (destino) {
+        if (janelaFallback && !janelaFallback.closed) {
+          janelaFallback.opener = null;
+          janelaFallback.location.href = destino;
+        } else {
+          const janela = window.open(destino, "_blank");
+          if (janela) janela.opener = null;
+          else window.location.href = destino;
+        }
+        mostrarAvisoCompartilhamento(
+          `PDF baixado. Na conversa ou no rascunho, anexe ${nomeArquivo} antes de enviar.`,
+        );
+      } else {
+        mostrarAvisoCompartilhamento(
+          `PDF baixado como ${nomeArquivo}. Abra o aplicativo desejado e anexe o arquivo.`,
+        );
+      }
+    } catch (erro) {
+      if (janelaFallback && !janelaFallback.closed) janelaFallback.close();
+      mostrarAvisoCompartilhamento(
+        erro instanceof Error ? erro.message : "Não foi possível gerar o PDF.",
+        "erro",
+      );
+    } finally {
+      if (botao) {
+        botao.disabled = false;
+        botao.textContent = textoOriginal;
+      }
+    }
+  }
+
+  // ==================================================
   // BOTÕES
   // ==================================================
 
-  // Gerar Recibo
   const btnGerar = document.getElementById("btn-gerar");
   if (btnGerar) {
-    btnGerar.addEventListener("click", function () {
-      console.log("🟢 Gerar clicado");
+    btnGerar.addEventListener("click", async function () {
       const dados = coletarDados();
       if (!validarDados(dados)) return;
       atribuirNumeroRecibo(dados);
-      criarPDF(gerarReciboHTML(dados));
+
+      const textoOriginal = this.textContent;
+      this.disabled = true;
+      this.textContent = "Gerando PDF...";
+      try {
+        const bytes = await gerarPDFRecibo(dados);
+        const nomeArquivo = nomeArquivoPDF(dados.numero);
+        baixarPDF(bytes, nomeArquivo);
+        mostrarAvisoCompartilhamento(`Recibo baixado como ${nomeArquivo}.`);
+      } catch (erro) {
+        mostrarAvisoCompartilhamento(
+          erro instanceof Error ? erro.message : "Não foi possível gerar o PDF.",
+          "erro",
+        );
+      } finally {
+        this.disabled = false;
+        this.textContent = textoOriginal;
+      }
     });
-  } else {
-    console.error("🔴 Botão btn-gerar não encontrado!");
   }
 
-  // WhatsApp
   const btnWhats = document.getElementById("btn-whatsapp");
   if (btnWhats) {
     btnWhats.addEventListener("click", function () {
-      console.log("🟢 WhatsApp clicado");
       const dados = coletarDados();
       if (!validarDados(dados)) return;
-      if (!dados.whats) {
-        alert("⚠️ Preencha o WhatsApp do cliente!");
+      if (!dados.whats && !suportaCompartilhamentoDeArquivo()) {
+        mostrarErro("rec-whats", "rec-whats-erro", "Informe o WhatsApp do cliente");
         return;
       }
       atribuirNumeroRecibo(dados);
-      const mensagem = `Olá ${dados.nome}! Tudo bem?
-
-Aqui está o seu recibo referente ao serviço contratado:
-
-${gerarReciboTexto(dados)}
-
-Agradecemos pela confiança!
-Qualquer dúvida, estamos à disposição.`;
+      const mensagem = `Olá ${dados.nome}! Segue em anexo o recibo referente ao serviço contratado. Agradecemos pela confiança!`;
       const numeroLimpo = dados.whats.replace(/\D/g, "");
-      window.open(
-        "https://wa.me/55" +
-          numeroLimpo +
-          "?text=" +
-          encodeURIComponent(mensagem),
-        "_blank",
+      compartilharPDF(
+        dados,
+        () => numeroLimpo
+          ? "https://wa.me/55" + numeroLimpo + "?text=" + encodeURIComponent(mensagem)
+          : "",
+        mensagem,
+        this,
       );
     });
-  } else {
-    console.error("🔴 Botão btn-whatsapp não encontrado!");
   }
 
-  // E-mail
   const btnEmail = document.getElementById("btn-email");
   if (btnEmail) {
     btnEmail.addEventListener("click", function () {
-      console.log("🟢 E-mail clicado");
       const dados = coletarDados();
       if (!validarDados(dados)) return;
-      if (!dados.email) {
+      if (!dados.email && !suportaCompartilhamentoDeArquivo()) {
         mostrarErro("rec-email", "rec-email-erro", "Informe o e-mail para enviar");
         return;
       }
       atribuirNumeroRecibo(dados);
-      const assunto =
-        "Recibo de Pagamento — " + dados.pacote + " — Vétus Gestão de Acesso";
+      const assunto = `Recibo ${dados.numero} — Vétus Gestão de Acesso`;
       const corpo =
-        "Olá " +
-        dados.nome +
-        "!\n\n" +
-        "Segue abaixo o seu recibo referente ao serviço contratado:\n\n" +
-        gerarReciboTexto(dados) +
-        "\n\n" +
-        "Agradecemos muito pela confiança! \n" +
-        "Ficamos à disposição para quaisquer dúvidas.\n\n" +
+        `Olá ${dados.nome}!\n\n` +
+        "Segue em anexo o recibo referente ao serviço contratado.\n\n" +
+        "Agradecemos pela confiança!\n\n" +
         "Atenciosamente,\n" +
         "Wender Messias José da Silva\n" +
         "Vétus Gestão de Acesso\n" +
         "@vetusacessodigital";
-      const linkEmail =
-        "mailto:" +
-        dados.email +
-        "?subject=" +
-        encodeURIComponent(assunto) +
-        "&body=" +
-        encodeURIComponent(corpo);
-
-      const avisoOk = document.getElementById("aviso-email");
-      const janela = window.open(linkEmail, "_blank");
-      if (avisoOk) {
-        avisoOk.textContent = janela
-          ? "✅ Rascunho preparado. Confira os dados e clique em Enviar no seu e-mail."
-          : "⚠️ Não foi possível abrir o e-mail. Verifique se o navegador bloqueou a janela.";
-        avisoOk.style.color = janela ? "green" : "#b45309";
-        avisoOk.style.display = "block";
-        setTimeout(() => (avisoOk.style.display = "none"), 5000);
-      }
+      const destino =
+        dados.email
+          ? `mailto:${dados.email}?subject=${encodeURIComponent(assunto)}` +
+            `&body=${encodeURIComponent(corpo)}`
+          : "";
+      compartilharPDF(dados, () => destino, corpo, this);
     });
-  } else {
-    console.error("🔴 Botão btn-email não encontrado!");
   }
 
   // Inicializa ao carregar
