@@ -24,21 +24,6 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   // ------------------------------
-  // MOSTRAR/ESCONDER SERVIÇO AVULSO
-  // ------------------------------
-  function verificarPacote() {
-    const valor = document.getElementById("rec-pacote")?.value || "";
-    const campoExtra = document.getElementById("campo-servico-avulso");
-    if (campoExtra) {
-      if (valor.startsWith("Serviço Avulso")) {
-        campoExtra.classList.remove("oculto");
-      } else {
-        campoExtra.classList.add("oculto");
-      }
-    }
-  }
-
-  // ------------------------------
   // VALIDAÇÕES
   // ------------------------------
   function validarNome(nome) {
@@ -176,9 +161,6 @@ document.addEventListener("DOMContentLoaded", function () {
   // ------------------------------
   // EVENTOS EM TEMPO REAL
   // ------------------------------
-  const selectPacote = document.getElementById("rec-pacote");
-  if (selectPacote) selectPacote.addEventListener("change", verificarPacote);
-
   const inputCpf = document.getElementById("rec-cpf");
   if (inputCpf) {
     inputCpf.addEventListener("input", function () {
@@ -229,7 +211,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const pacoteValor = (
       document.getElementById("rec-pacote")?.value || ""
     ).split("|");
-    let pacote = pacoteValor[0] || "";
+    const pacote = pacoteValor[0] || "";
     const valor = pacoteValor[1] || "0";
     const pagamento = document.getElementById("rec-forma")?.value || "";
     const comprovanteRef =
@@ -242,13 +224,6 @@ document.addEventListener("DOMContentLoaded", function () {
     const dataHoje = new Date().toLocaleDateString("pt-BR");
     const valorFormatado =
       "R$ " + parseFloat(valor).toFixed(2).replace(".", ",");
-
-    if (pacote === "Serviço Avulso") {
-      const descricao = (
-        document.getElementById("rec-servico-desc")?.value || ""
-      ).trim();
-      pacote = "Serviço Avulso: " + descricao;
-    }
 
     return {
       numero,
@@ -295,20 +270,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
     const pacoteOriginal = document.getElementById("rec-pacote")?.value || "";
     if (!pacoteOriginal) {
-      mostrarErro("rec-pacote", "rec-pacote-erro", "Escolha um pacote/serviço");
+      mostrarErro("rec-pacote", "rec-pacote-erro", "Escolha um pacote");
       return false;
     }
     mostrarErro("rec-pacote", "rec-pacote-erro", "");
-
-    if (pacoteOriginal.startsWith("Serviço Avulso")) {
-      const desc = (
-        document.getElementById("rec-servico-desc")?.value || ""
-      ).trim();
-      if (!desc) {
-        alert("⚠️ Descreva qual é o serviço avulso!");
-        return false;
-      }
-    }
 
     if (!document.getElementById("rec-forma")?.value) {
       mostrarErro(
@@ -819,9 +784,10 @@ body { margin: 0; background: #f2f4f8; color: #1f2937; font-family: Arial, Helve
     return new Uint8Array(await pdfDoc.save());
   }
 
-  function nomeArquivoPDF(numero) {
-    const parteSegura = String(numero).replace(/[^a-z\d_-]+/gi, "-").replace(/^-+|-+$/g, "");
-    return `Recibo-Vetus-${parteSegura || "Pagamento"}.pdf`;
+  function nomeArquivoPDF(nome) {
+    const primeiroNome = String(nome || "Cliente").trim().split(/\s+/)[0];
+    const parteSegura = primeiroNome.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "");
+    return `Recibo ${parteSegura || "Cliente"}.pdf`;
   }
 
   function baixarPDF(bytes, nomeArquivo) {
@@ -871,7 +837,7 @@ body { margin: 0; background: #f2f4f8; color: #1f2937; font-family: Arial, Helve
       : window.open("about:blank", "_blank");
     try {
       const bytes = await gerarPDFRecibo(dados);
-      const nomeArquivo = nomeArquivoPDF(dados.numero);
+      const nomeArquivo = nomeArquivoPDF(dados.nome);
       const blob = new Blob([bytes], { type: "application/pdf" });
       const arquivo = typeof File === "function"
         ? new File([blob], nomeArquivo, { type: "application/pdf" })
@@ -946,7 +912,7 @@ body { margin: 0; background: #f2f4f8; color: #1f2937; font-family: Arial, Helve
       this.textContent = "Gerando PDF...";
       try {
         const bytes = await gerarPDFRecibo(dados);
-        const nomeArquivo = nomeArquivoPDF(dados.numero);
+        const nomeArquivo = nomeArquivoPDF(dados.nome);
         baixarPDF(bytes, nomeArquivo);
         mostrarAvisoCompartilhamento(`Recibo baixado como ${nomeArquivo}.`);
       } catch (erro) {
@@ -1015,5 +981,4 @@ body { margin: 0; background: #f2f4f8; color: #1f2937; font-family: Arial, Helve
   // Inicializa ao carregar
   const inputData = document.getElementById("rec-data");
   if (inputData && !inputData.value) inputData.value = dataISOHoje();
-  verificarPacote();
 });

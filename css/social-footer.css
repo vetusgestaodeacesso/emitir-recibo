@@ -212,13 +212,35 @@ html {
 }
 
 .vetus-footer-nav {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 18px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
   margin-top: 24px;
   padding-top: 18px;
   border-top: 1px solid #35577D;
+}
+
+.vetus-footer-nav__group {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.vetus-footer-nav__group h2 {
+  margin: 0;
+  color: #fff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.vetus-footer-nav__group ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .vetus-footer-nav a {
@@ -282,5 +304,10 @@ html {
   .vetus-site-footer .vetus-social-links a {
     flex-basis: 100%;
     max-width: 380px;
+  }
+
+  .vetus-footer-nav {
+    grid-template-columns: 1fr;
+    gap: 18px;
   }
 }

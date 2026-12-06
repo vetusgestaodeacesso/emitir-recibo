@@ -80,6 +80,8 @@ label {
 }
 
 .icone-ajuda {
+    position: relative;
+    bottom: 3px;
     cursor: pointer;
     font-size: 18px;
     color: #D4AF37;
